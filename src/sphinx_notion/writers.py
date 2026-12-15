@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from docutils import nodes
 from sphinx.builders.text import TextBuilder
@@ -90,7 +90,7 @@ class NotionTranslator(TextTranslator):
         }
 
     @staticmethod
-    def convert_paragraph(node: nodes.paragraph):
+    def convert_rich_text(node: nodes.Element):
         paragraph: list[dict[str, Any]] = []
         for child in node:
             element = NotionTranslator.convert_inline_elements(child)
@@ -130,11 +130,7 @@ class NotionTranslator(TextTranslator):
             {
                 "object": "block",
                 "type": "paragraph",
-                "paragraph": {
-                    "rich_text": self.convert_paragraph(
-                        cast(nodes.paragraph, node)
-                    )
-                },
+                "paragraph": {"rich_text": self.convert_rich_text(node)},
             }
         )
 
@@ -149,8 +145,11 @@ class NotionTranslator(TextTranslator):
         first_child = node[0] if len(node) else None
         content: dict[str, Any] = {
             "rich_text": (
-                self.convert_paragraph(first_child)
-                if isinstance(first_child, nodes.paragraph)
+                self.convert_rich_text(first_child)
+                if isinstance(
+                    first_child,
+                    (nodes.paragraph, nodes.line_block, nodes.rubric),
+                )
                 else []
             )
         }
