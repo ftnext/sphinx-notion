@@ -28,6 +28,7 @@ class NotionTranslator(TextTranslator):
     def __init__(self, document: nodes.document, builder: TextBuilder) -> None:
         super().__init__(document, builder)
         self._json: list[Any] = []
+        self._list_item_contents: list[dict[str, Any]] = []
 
     def depart_document(self, node: nodes.Element) -> None:
         super().depart_document(node)
@@ -137,43 +138,35 @@ class NotionTranslator(TextTranslator):
             }
         )
 
-    def visit_bullet_list(self, node: nodes.Element) -> None:
-        super().visit_bullet_list(node)
+    def visit_list_item(self, node: nodes.Element) -> None:
+        super().visit_list_item(node)
 
-        self._json.extend(
-            {
-                "object": "block",
-                "type": "bulleted_list_item",
-                "bulleted_list_item": {
-                    "rich_text": self.convert_paragraph(
-                        cast(
-                            nodes.paragraph,
-                            cast(nodes.list_item, list_item)[0],
-                        )
-                    )
-                },
-            }
-            for list_item in node
+        block_type = (
+            "bulleted_list_item"
+            if isinstance(node.parent, nodes.bullet_list)
+            else "numbered_list_item"
         )
+        first_child = node[0] if len(node) else None
+        content: dict[str, Any] = {
+            "rich_text": (
+                self.convert_paragraph(first_child)
+                if isinstance(first_child, nodes.paragraph)
+                else []
+            )
+        }
+        block = {"object": "block", "type": block_type, block_type: content}
 
-    def visit_enumerated_list(self, node: nodes.Element) -> None:
-        super().visit_enumerated_list(node)
+        if self._list_item_contents:
+            self._list_item_contents[-1].setdefault("children", []).append(
+                block
+            )
+        else:
+            self._json.append(block)
+        self._list_item_contents.append(content)
 
-        self._json.extend(
-            {
-                "object": "block",
-                "type": "numbered_list_item",
-                "numbered_list_item": {
-                    "rich_text": self.convert_paragraph(
-                        cast(
-                            nodes.paragraph,
-                            cast(nodes.list_item, list_item)[0],
-                        )
-                    )
-                },
-            }
-            for list_item in node
-        )
+    def depart_list_item(self, node: nodes.Element) -> None:
+        super().depart_list_item(node)
+        self._list_item_contents.pop()
 
     def visit_literal_block(self, node: nodes.Element) -> None:
         super().visit_literal_block(node)
