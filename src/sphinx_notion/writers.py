@@ -153,19 +153,22 @@ class NotionTranslator(TextTranslator):
                 else []
             )
         }
-        block = {"object": "block", "type": block_type, block_type: content}
+        self._append_list_child(
+            {"object": "block", "type": block_type, block_type: content}
+        )
+        self._list_item_contents.append(content)
 
+    def depart_list_item(self, node: nodes.Element) -> None:
+        super().depart_list_item(node)
+        self._list_item_contents.pop()
+
+    def _append_list_child(self, block: Any) -> None:
         if self._list_item_contents:
             self._list_item_contents[-1].setdefault("children", []).append(
                 block
             )
         else:
             self._json.append(block)
-        self._list_item_contents.append(content)
-
-    def depart_list_item(self, node: nodes.Element) -> None:
-        super().depart_list_item(node)
-        self._list_item_contents.pop()
 
     def visit_literal_block(self, node: nodes.Element) -> None:
         super().visit_literal_block(node)
@@ -229,7 +232,7 @@ class NotionTranslator(TextTranslator):
                 "type": "code",
                 "code": code,
             }
-            self._json.append(code_block)
+            self._append_list_child(code_block)
 
     def _create_callout_block(
         self, node: nodes.Element, icon: str, color: str
@@ -241,7 +244,7 @@ class NotionTranslator(TextTranslator):
 
         content = "\n".join(content_parts)
 
-        self._json.append(
+        self._append_list_child(
             {
                 "object": "block",
                 "type": "callout",
@@ -280,7 +283,7 @@ class NotionTranslator(TextTranslator):
 
         content = "\n".join(content_parts)
 
-        self._json.append(
+        self._append_list_child(
             {
                 "object": "block",
                 "type": "quote",
