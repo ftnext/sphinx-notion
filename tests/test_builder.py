@@ -29,6 +29,7 @@ class TestNotionBuilder:
             "nested-list",
             "list-item-text",
             "list-item-blocks",
+            "list-item-container",
             "code",
             "codeblock-limit",
             "admonition",

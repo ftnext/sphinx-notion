@@ -126,7 +126,7 @@ class NotionTranslator(TextTranslator):
         if isinstance(node.parent, ignored_parents):
             return
 
-        self._json.append(
+        self._append_list_child(
             {
                 "object": "block",
                 "type": "paragraph",
