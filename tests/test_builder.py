@@ -32,6 +32,7 @@ class TestNotionBuilder:
             "quote",
             "literalinclude",
             "link",
+            "internal-reference",
         ],
     )
     def test_convert(

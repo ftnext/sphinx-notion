@@ -72,15 +72,20 @@ class NotionTranslator(TextTranslator):
                 "annotations": {"italic": True},
             }
         if isinstance(node, nodes.reference):
+            if refuri := node.attributes.get("refuri"):
+                return {
+                    "type": "text",
+                    "text": {
+                        "content": node.astext(),
+                        "link": {
+                            "type": "url",
+                            "url": refuri,
+                        },
+                    },
+                }
             return {
                 "type": "text",
-                "text": {
-                    "content": node.astext(),
-                    "link": {
-                        "type": "url",
-                        "url": node.attributes["refuri"],
-                    },
-                },
+                "text": {"content": node.astext()},
             }
         # node is Text
         return {
