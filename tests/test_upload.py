@@ -1,12 +1,13 @@
+import json
+import sys
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
 
 import pytest
 
-upload = run_path(str(Path(__file__).resolve().parents[1] / "upload.py"))[
-    "upload"
-]
+UPLOAD_SCRIPT = str(Path(__file__).resolve().parents[1] / "upload.py")
+upload = run_path(UPLOAD_SCRIPT)["upload"]
 
 
 def list_item(text, children=()):
@@ -81,9 +82,7 @@ def test_upload_defers_deep_children():
     ]
     notion = StubNotion()
 
-    assert list(upload(notion, "destination", "deep", contents)) == [
-        ("deep", "page-deep")
-    ]
+    upload(notion, "destination", "deep", contents)
     assert notion.requests == [
         ("create", "deep", 0),
         ("append", "page-deep", 3),
@@ -95,13 +94,58 @@ def test_upload_defers_deep_children():
     assert notion.tree("page-deep") == contents
 
 
+def test_cli_prints_page_url_before_child_append_fails(
+    tmp_path, monkeypatch, capsys
+):
+    notion = StubNotion()
+    url_line = "Created nested: https://notion.so/pagenested\n"
+    output_at_append = []
+
+    def append(*, block_id, children):
+        output_at_append.append(capsys.readouterr().out)
+        if block_id == "block-0":
+            raise RuntimeError("child append failed")
+        return notion.append(block_id=block_id, children=children)
+
+    notion.blocks.children.append = append
+    source = tmp_path / "index.json"
+    source.write_text(json.dumps([list_item("parent", [list_item("child")])]))
+    monkeypatch.setitem(
+        sys.modules,
+        "notion_client",
+        SimpleNamespace(Client=lambda **_: notion),
+    )
+    monkeypatch.setenv("NOTION_TOKEN", "stub")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            UPLOAD_SCRIPT,
+            "-f",
+            str(source),
+            "-p",
+            "destination",
+            "-t",
+            "nested",
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match="child append failed"):
+        run_path(UPLOAD_SCRIPT, run_name="__main__")
+
+    assert notion.requests == [
+        ("create", "nested", 0),
+        ("append", "page-nested", 1),
+    ]
+    assert output_at_append == [url_line, ""]
+    assert capsys.readouterr().out == ""
+
+
 def test_upload_defers_wide_children():
     contents = [list_item("parent", [list_item(str(i)) for i in range(101)])]
     notion = StubNotion()
 
-    assert list(upload(notion, "destination", "wide", contents)) == [
-        ("wide", "page-wide")
-    ]
+    upload(notion, "destination", "wide", contents)
     assert notion.requests == [
         ("create", "wide", 0),
         ("append", "page-wide", 1),
@@ -118,9 +162,7 @@ def test_upload_batches_more_than_a_thousand_blocks():
     ]
     notion = StubNotion()
 
-    assert list(upload(notion, "destination", "large", contents)) == [
-        ("large", "page-large")
-    ]
+    upload(notion, "destination", "large", contents)
     assert notion.requests == [
         ("create", "large", 0),
         ("append", "page-large", 50),
@@ -130,20 +172,26 @@ def test_upload_batches_more_than_a_thousand_blocks():
 
 
 @pytest.mark.parametrize("count", [0, 100, 101])
-def test_upload_preserves_flat_page_batching(count):
+def test_upload_preserves_flat_page_batching(count, capsys):
     contents = [list_item(str(i)) for i in range(count)]
     notion = StubNotion()
 
-    pages = list(upload(notion, "destination", "flat", contents))
+    upload(notion, "destination", "flat", contents)
+    lines = capsys.readouterr().out.splitlines()
 
     if count <= 100:
-        assert pages == [("flat", "page-flat")]
+        assert lines == ["Created flat: https://notion.so/pageflat"]
+        page_ids = ["page-flat"]
         assert notion.requests == [
             ("create", "flat", 0),
             *([("append", "page-flat", count)] if count else []),
         ]
     else:
-        assert pages == [("flat-1", "page-flat-1"), ("flat-2", "page-flat-2")]
+        assert lines == [
+            "Created flat-1: https://notion.so/pageflat1",
+            "Created flat-2: https://notion.so/pageflat2",
+        ]
+        page_ids = ["page-flat-1", "page-flat-2"]
         assert notion.requests == [
             ("create", "flat-1", 0),
             ("append", "page-flat-1", 100),
@@ -151,5 +199,5 @@ def test_upload_preserves_flat_page_batching(count):
             ("append", "page-flat-2", 1),
         ]
     assert [
-        block for _, page_id in pages for block in notion.tree(page_id)
+        block for page_id in page_ids for block in notion.tree(page_id)
     ] == (contents)

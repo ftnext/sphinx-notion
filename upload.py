@@ -50,8 +50,11 @@ def upload(notion, parent_page_id, title, contents):
             },
         )
         page_id = new_page["id"]
+        print(
+            f"Created {page_title}: https://notion.so/{page_id.replace('-', '')}",
+            flush=True,
+        )
         append_blocks(notion, page_id, chunk)
-        yield page_title, page_id
 
 
 if __name__ == "__main__":
@@ -76,7 +79,4 @@ if __name__ == "__main__":
         contents = json.load(f)
 
     notion = Client(auth=os.environ["NOTION_TOKEN"])
-    for title, page_id in upload(
-        notion, args.parent_page_id, args.title, contents
-    ):
-        print(f"Created {title}: https://notion.so/{page_id.replace('-', '')}")
+    upload(notion, args.parent_page_id, args.title, contents)
