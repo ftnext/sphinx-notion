@@ -1,8 +1,12 @@
+from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace
 
 import pytest
 
-from sphinx_notion.upload import upload
+upload = run_path(str(Path(__file__).resolve().parents[1] / "upload.py"))[
+    "upload"
+]
 
 
 def list_item(text, children=()):
@@ -20,54 +24,38 @@ class StubNotion:
     def __init__(self):
         self.pages = SimpleNamespace(create=self.create_page)
         self.blocks = SimpleNamespace(
-            children=SimpleNamespace(append=self.append, list=self.list_blocks)
+            children=SimpleNamespace(append=self.append)
         )
         self.children = {}
         self.blocks_by_id = {}
         self.requests = []
 
-    def store(self, parent_id, children, depth=1):
+    def store(self, parent_id, children):
         assert len(children) <= 100
-        assert depth <= 2
         siblings = self.children.setdefault(parent_id, [])
         created = []
         for block in children:
             content = block[block["type"]]
+            assert "children" not in content
             text = content["rich_text"][0]["text"]["content"]
             block_id = f"block-{len(self.blocks_by_id)}"
             self.blocks_by_id[block_id] = text
             siblings.append(block_id)
             created.append({"id": block_id})
-            if "children" in content:
-                self.store(block_id, content["children"], depth + 1)
         return created
 
-    def create_page(self, *, parent, properties, children):
+    def create_page(self, *, parent, properties):
         assert parent == {"type": "page_id", "page_id": "destination"}
         title = properties["title"]["title"][0]["text"]["content"]
-        self.requests.append(("create", title, len(children)))
+        self.requests.append(("create", title, 0))
         page_id = "page-" + title
-        self.store(page_id, children)
+        self.children[page_id] = []
         return {"id": page_id}
 
-    def list_blocks(self, *, block_id, page_size, start_cursor=None):
-        assert page_size == 100
-        self.requests.append(("list", block_id, start_cursor))
-        offset = int(start_cursor or 0)
-        children = self.children[block_id]
-        stop = offset + 1
-        page = children[offset:stop]
-        return {
-            "results": [{"id": child} for child in page],
-            "has_more": offset + 1 < len(children),
-            "next_cursor": str(offset + 1),
-        }
-
     def append(self, *, block_id, children):
-        assert block_id in self.blocks_by_id
-        self.requests.append(
-            ("append", self.blocks_by_id[block_id], len(children))
-        )
+        assert block_id in self.blocks_by_id or block_id in self.children
+        target = self.blocks_by_id.get(block_id, block_id)
+        self.requests.append(("append", target, len(children)))
         return {"results": self.store(block_id, children)}
 
     def tree(self, parent_id):
@@ -97,11 +85,12 @@ def test_upload_defers_deep_children():
         ("deep", "page-deep")
     ]
     assert notion.requests == [
-        ("create", "deep", 3),
-        ("list", "page-deep", None),
-        ("list", "page-deep", "1"),
+        ("create", "deep", 0),
+        ("append", "page-deep", 3),
+        ("append", "first", 1),
         ("append", "level 1", 2),
         ("append", "level 2", 1),
+        ("append", "level 3", 1),
     ]
     assert notion.tree("page-deep") == contents
 
@@ -114,12 +103,30 @@ def test_upload_defers_wide_children():
         ("wide", "page-wide")
     ]
     assert notion.requests == [
-        ("create", "wide", 1),
-        ("list", "page-wide", None),
+        ("create", "wide", 0),
+        ("append", "page-wide", 1),
         ("append", "parent", 100),
         ("append", "parent", 1),
     ]
     assert notion.tree("page-wide") == contents
+
+
+def test_upload_batches_more_than_a_thousand_blocks():
+    contents = [
+        list_item(f"parent {i}", [list_item(f"{i}.{j}") for j in range(25)])
+        for i in range(50)
+    ]
+    notion = StubNotion()
+
+    assert list(upload(notion, "destination", "large", contents)) == [
+        ("large", "page-large")
+    ]
+    assert notion.requests == [
+        ("create", "large", 0),
+        ("append", "page-large", 50),
+        *(("append", f"parent {i}", 25) for i in range(50)),
+    ]
+    assert notion.tree("page-large") == contents
 
 
 @pytest.mark.parametrize("count", [0, 100, 101])
@@ -131,12 +138,17 @@ def test_upload_preserves_flat_page_batching(count):
 
     if count <= 100:
         assert pages == [("flat", "page-flat")]
-        assert notion.requests == [("create", "flat", count)]
+        assert notion.requests == [
+            ("create", "flat", 0),
+            *([("append", "page-flat", count)] if count else []),
+        ]
     else:
         assert pages == [("flat-1", "page-flat-1"), ("flat-2", "page-flat-2")]
         assert notion.requests == [
-            ("create", "flat-1", 100),
-            ("create", "flat-2", 1),
+            ("create", "flat-1", 0),
+            ("append", "page-flat-1", 100),
+            ("create", "flat-2", 0),
+            ("append", "page-flat-2", 1),
         ]
     assert [
         block for _, page_id in pages for block in notion.tree(page_id)
