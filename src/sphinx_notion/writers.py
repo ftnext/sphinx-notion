@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from docutils import nodes
 from sphinx.builders.text import TextBuilder
@@ -28,6 +28,7 @@ class NotionTranslator(TextTranslator):
     def __init__(self, document: nodes.document, builder: TextBuilder) -> None:
         super().__init__(document, builder)
         self._json: list[Any] = []
+        self._list_item_contents: list[dict[str, Any]] = []
 
     def depart_document(self, node: nodes.Element) -> None:
         super().depart_document(node)
@@ -89,7 +90,7 @@ class NotionTranslator(TextTranslator):
         }
 
     @staticmethod
-    def convert_paragraph(node: nodes.paragraph):
+    def convert_rich_text(node: nodes.Element):
         paragraph: list[dict[str, Any]] = []
         for child in node:
             element = NotionTranslator.convert_inline_elements(child)
@@ -125,55 +126,49 @@ class NotionTranslator(TextTranslator):
         if isinstance(node.parent, ignored_parents):
             return
 
-        self._json.append(
+        self._append_list_child(
             {
                 "object": "block",
                 "type": "paragraph",
-                "paragraph": {
-                    "rich_text": self.convert_paragraph(
-                        cast(nodes.paragraph, node)
-                    )
-                },
+                "paragraph": {"rich_text": self.convert_rich_text(node)},
             }
         )
 
-    def visit_bullet_list(self, node: nodes.Element) -> None:
-        super().visit_bullet_list(node)
+    def visit_list_item(self, node: nodes.Element) -> None:
+        super().visit_list_item(node)
 
-        self._json.extend(
-            {
-                "object": "block",
-                "type": "bulleted_list_item",
-                "bulleted_list_item": {
-                    "rich_text": self.convert_paragraph(
-                        cast(
-                            nodes.paragraph,
-                            cast(nodes.list_item, list_item)[0],
-                        )
-                    )
-                },
-            }
-            for list_item in node
+        block_type = (
+            "bulleted_list_item"
+            if isinstance(node.parent, nodes.bullet_list)
+            else "numbered_list_item"
         )
-
-    def visit_enumerated_list(self, node: nodes.Element) -> None:
-        super().visit_enumerated_list(node)
-
-        self._json.extend(
-            {
-                "object": "block",
-                "type": "numbered_list_item",
-                "numbered_list_item": {
-                    "rich_text": self.convert_paragraph(
-                        cast(
-                            nodes.paragraph,
-                            cast(nodes.list_item, list_item)[0],
-                        )
-                    )
-                },
-            }
-            for list_item in node
+        first_child = node[0] if len(node) else None
+        content: dict[str, Any] = {
+            "rich_text": (
+                self.convert_rich_text(first_child)
+                if isinstance(
+                    first_child,
+                    (nodes.paragraph, nodes.line_block, nodes.rubric),
+                )
+                else []
+            )
+        }
+        self._append_list_child(
+            {"object": "block", "type": block_type, block_type: content}
         )
+        self._list_item_contents.append(content)
+
+    def depart_list_item(self, node: nodes.Element) -> None:
+        super().depart_list_item(node)
+        self._list_item_contents.pop()
+
+    def _append_list_child(self, block: Any) -> None:
+        if self._list_item_contents:
+            self._list_item_contents[-1].setdefault("children", []).append(
+                block
+            )
+        else:
+            self._json.append(block)
 
     def visit_literal_block(self, node: nodes.Element) -> None:
         super().visit_literal_block(node)
@@ -237,7 +232,7 @@ class NotionTranslator(TextTranslator):
                 "type": "code",
                 "code": code,
             }
-            self._json.append(code_block)
+            self._append_list_child(code_block)
 
     def _create_callout_block(
         self, node: nodes.Element, icon: str, color: str
@@ -249,7 +244,7 @@ class NotionTranslator(TextTranslator):
 
         content = "\n".join(content_parts)
 
-        self._json.append(
+        self._append_list_child(
             {
                 "object": "block",
                 "type": "callout",
@@ -288,7 +283,7 @@ class NotionTranslator(TextTranslator):
 
         content = "\n".join(content_parts)
 
-        self._json.append(
+        self._append_list_child(
             {
                 "object": "block",
                 "type": "quote",
